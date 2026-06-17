@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Moon Phase</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    font-family: "Helvetica Neue", Arial, system-ui, sans-serif; color: #e8ecf4;
+    background: radial-gradient(140% 120% at 50% 0%, #10131f 0%, #080a12 55%, #04050a 100%);
+    height: 100vh; overflow: hidden;
+    display: flex; align-items: center; justify-content: center; gap: 7vw;
+  }
+  #sky { position: fixed; inset: 0; z-index: 0; }
+  #wrap { position: relative; z-index: 1; display: flex; align-items: center; gap: 7vw; }
+  #moon { width: 62vh; height: 62vh; border-radius: 50%;
+          box-shadow: 0 0 14vh rgba(180,200,255,.18); filter: saturate(.9); }
+  #info { max-width: 34vw; }
+  #phase { font-size: 6.4vh; font-weight: 700; letter-spacing: -.01em; line-height: 1.05; }
+  #illum { font-size: 3.6vh; color: #aab6cc; margin-top: 1.4vh; }
+  .stat { margin-top: 3.4vh; }
+  .stat .l { font-size: 2.3vh; color: #6f7c93; text-transform: uppercase; letter-spacing: .25vh; }
+  .stat .v { font-size: 3.4vh; font-weight: 600; margin-top: .4vh; }
+</style>
+</head>
+<body>
+  <canvas id="sky"></canvas>
+  <div id="wrap">
+    <canvas id="moon"></canvas>
+    <div id="info">
+      <div id="phase">—</div>
+      <div id="illum"></div>
+      <div class="stat"><div class="l">Moon age</div><div class="v" id="age"></div></div>
+      <div class="stat"><div class="l">Next full moon</div><div class="v" id="full"></div></div>
+    </div>
+  </div>
+<script>
+  const qs = new URLSearchParams(location.search);
+  const southern = (qs.get("hemisphere") || "north").toLowerCase().startsWith("s");
+
+  const SYN = 29.530588853;
+  const NEW_REF = Date.UTC(2000, 0, 6, 18, 14) / 86400000; // known new moon (days)
+  const nowDays = Date.now() / 86400000;
+  let age = ((nowDays - NEW_REF) % SYN + SYN) % SYN;      // 0..29.53
+  let frac = age / SYN;                                    // 0 new .. .5 full
+  const illum = (1 - Math.cos(2 * Math.PI * frac)) / 2;
+
+  function phaseName(f) {
+    const names = ["New Moon","Waxing Crescent","First Quarter","Waxing Gibbous",
+                   "Full Moon","Waning Gibbous","Last Quarter","Waning Crescent"];
+    const i = Math.round(f * 8) % 8;
+    // snap exact quarters only when very close, else use octant
+    return names[i];
+  }
+  document.getElementById("phase").textContent = phaseName(frac);
+  document.getElementById("illum").textContent = Math.round(illum * 100) + "% illuminated";
+  document.getElementById("age").textContent = age.toFixed(1) + " days";
+  const daysToFull = ((0.5 - frac + 1) % 1) * SYN;
+  const fullDate = new Date(Date.now() + daysToFull * 86400000);
+  document.getElementById("full").textContent =
+    fullDate.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+
+  // ---- render the moon by shading the sphere (accurate terminator) -------------
+  function drawMoon() {
+    const cv = document.getElementById("moon");
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const size = Math.min(cv.clientWidth, cv.clientHeight) || 400;
+    const N = Math.round(size * dpr);
+    cv.width = N; cv.height = N;
+    const ctx = cv.getContext("2d");
+    const img = ctx.createImageData(N, N);
+    const R = N / 2 - 2, cx = N / 2, cy = N / 2;
+    const theta = 2 * Math.PI * frac;
+    let sx = Math.sin(theta), sz = -Math.cos(theta);     // sun dir (x right, z to viewer)
+    if (southern) sx = -sx;                              // flip lit side below the equator
+    // craters: [x,y,radius,depth] in unit-disc coords
+    const craters = [[-.2,-.1,.18,.5],[.3,.25,.13,.45],[.05,.4,.1,.4],[-.45,.3,.09,.5],
+                     [.4,-.35,.11,.45],[-.1,.55,.07,.4],[.55,.05,.08,.35],[-.55,-.3,.07,.4]];
+    for (let py = 0; py < N; py++) {
+      for (let px = 0; px < N; px++) {
+        const x = (px - cx) / R, y = -(py - cy) / R;
+        const r2 = x * x + y * y;
+        const o = (py * N + px) * 4;
+        if (r2 > 1) { img.data[o + 3] = 0; continue; }
+        const z = Math.sqrt(1 - r2);
+        let lambert = x * sx + z * sz;                   // normal·sun (normal=(x,y,z))
+        let lit = Math.max(0, lambert);
+        lit = Math.pow(lit, 0.85);                       // soften
+        const limb = 0.55 + 0.45 * z;                    // limb darkening
+        // crater shading
+        let crater = 0;
+        for (const c of craters) {
+          const dx = x - c[0], dy = y - c[1];
+          const d = Math.sqrt(dx * dx + dy * dy);
+          if (d < c[2]) crater += (1 - d / c[2]) * c[3] * 0.5;
+        }
+        let b = (lit * limb) * (1 - crater);
+        const ambient = 0.05 * (0.6 + 0.4 * z);          // faint earthshine on dark side
+        b = Math.max(b, ambient);
+        const r = Math.round(225 * b + 14);
+        const g = Math.round(228 * b + 16);
+        const bl = Math.round(238 * b + 24);
+        img.data[o] = r; img.data[o + 1] = g; img.data[o + 2] = bl; img.data[o + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+
+  // ---- faint starfield behind -------------------------------------------------
+  function drawSky() {
+    const c = document.getElementById("sky");
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    c.width = innerWidth * dpr; c.height = innerHeight * dpr;
+    const ctx = c.getContext("2d");
+    for (let i = 0; i < 160; i++) {
+      const x = Math.random() * c.width, y = Math.random() * c.height;
+      const r = Math.random() * 1.3 * dpr;
+      ctx.globalAlpha = 0.2 + Math.random() * 0.6;
+      ctx.fillStyle = "#cdd6ee";
+      ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+    }
+  }
+
+  function go() { drawSky(); drawMoon(); }
+  go();
+  addEventListener("resize", go);
+  setInterval(() => { /* recompute hourly */ location.reload(); }, 3600000);
+</script>
+</body>
+</html>

@@ -1,0 +1,17 @@
+{
+  "name": "Moon Phase",
+  "description": "Tonight's moon, rendered as a shaded sphere with the real terminator. Computed offline.",
+  "entry": "index.html",
+  "dwellSec": 30,
+  "aspect": "16:9",
+  "category": "Ambient",
+  "author": "GodricTM",
+  "screenshots": ["screenshot.png"],
+  "config": [
+    { "key": "hemisphere", "type": "select", "label": "Hemisphere",
+      "options": ["north", "south"], "default": "north",
+      "help": "Flips which limb is lit (the moon looks mirrored south of the equator)." }
+  ],
+  "urlParams": { "hemisphere": "{hemisphere}" },
+  "permissions": []
+}
